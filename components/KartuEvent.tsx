@@ -4,7 +4,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import { rupiah, type Event } from "@/data/events";
+import { rupiah, sisaTiket, persenTerisi, type Event } from "@/data/events";
 
 const KUNCI = "eventku-favorit";
 const KUNCI_LAMA = ["favorit-eventku", "favorit"];
@@ -21,7 +21,6 @@ function bacaFavorit(): number[] {
         gabung.map(Number).filter((n) => Number.isInteger(n) && n > 0)
       ),
     ];
-    // Satukan ke satu kunci, buang yang lama.
     localStorage.setItem(KUNCI, JSON.stringify(bersih));
     for (const kunci of KUNCI_LAMA) localStorage.removeItem(kunci);
     return bersih;
@@ -34,7 +33,8 @@ function styleKategori(kategori: string) {
   const k = kategori.toLowerCase();
   if (k.includes("workshop"))
     return {
-      badge: "bg-linear-to-r from-orange-500 to-amber-500 text-white shadow-orange-500/40",
+      badge:
+        "bg-linear-to-r from-orange-500 to-amber-500 text-white shadow-orange-500/40",
       emoji: "💻",
       gradasi: "from-orange-600 via-amber-500 to-yellow-400",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(249,115,22,0.55)]",
@@ -43,7 +43,8 @@ function styleKategori(kategori: string) {
     };
   if (k.includes("musik"))
     return {
-      badge: "bg-linear-to-r from-pink-500 to-rose-500 text-white shadow-pink-500/40",
+      badge:
+        "bg-linear-to-r from-pink-500 to-rose-500 text-white shadow-pink-500/40",
       emoji: "🎵",
       gradasi: "from-pink-600 via-rose-500 to-fuchsia-500",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(236,72,153,0.55)]",
@@ -52,7 +53,8 @@ function styleKategori(kategori: string) {
     };
   if (k.includes("olahraga"))
     return {
-      badge: "bg-linear-to-r from-emerald-500 to-teal-500 text-white shadow-emerald-500/40",
+      badge:
+        "bg-linear-to-r from-emerald-500 to-teal-500 text-white shadow-emerald-500/40",
       emoji: "⚽",
       gradasi: "from-emerald-600 via-teal-500 to-cyan-500",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(16,185,129,0.55)]",
@@ -61,7 +63,8 @@ function styleKategori(kategori: string) {
     };
   if (k.includes("bazar"))
     return {
-      badge: "bg-linear-to-r from-amber-500 to-yellow-500 text-zinc-900 shadow-amber-500/40",
+      badge:
+        "bg-linear-to-r from-amber-500 to-yellow-500 text-zinc-900 shadow-amber-500/40",
       emoji: "🛍",
       gradasi: "from-amber-500 via-yellow-400 to-orange-400",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(245,158,11,0.55)]",
@@ -70,7 +73,8 @@ function styleKategori(kategori: string) {
     };
   if (k.includes("lomba"))
     return {
-      badge: "bg-linear-to-r from-yellow-400 to-amber-400 text-zinc-900 shadow-yellow-400/40",
+      badge:
+        "bg-linear-to-r from-yellow-400 to-amber-400 text-zinc-900 shadow-yellow-400/40",
       emoji: "🏆",
       gradasi: "from-yellow-500 via-amber-400 to-orange-500",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(250,204,21,0.55)]",
@@ -79,7 +83,8 @@ function styleKategori(kategori: string) {
     };
   if (k.includes("seminar"))
     return {
-      badge: "bg-linear-to-r from-sky-500 to-indigo-500 text-white shadow-sky-500/40",
+      badge:
+        "bg-linear-to-r from-sky-500 to-indigo-500 text-white shadow-sky-500/40",
       emoji: "🎤",
       gradasi: "from-sky-600 via-indigo-500 to-violet-500",
       glow: "hover:shadow-[0_30px_60px_-15px_rgba(56,189,248,0.55)]",
@@ -87,7 +92,8 @@ function styleKategori(kategori: string) {
       text: "group-hover:text-sky-300",
     };
   return {
-    badge: "bg-linear-to-r from-violet-500 to-purple-500 text-white shadow-violet-500/40",
+    badge:
+      "bg-linear-to-r from-violet-500 to-purple-500 text-white shadow-violet-500/40",
     emoji: "🎉",
     gradasi: "from-violet-600 via-purple-500 to-pink-500",
     glow: "hover:shadow-[0_30px_60px_-15px_rgba(139,92,246,0.55)]",
@@ -96,16 +102,22 @@ function styleKategori(kategori: string) {
   };
 }
 
+function tanggalPendek(teks: string): string {
+  const t = String(teks ?? "").slice(0, 10);
+  const d = new Date(`${t}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return t || "-";
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+}
+
 export default function KartuEvent({ event }: { event: Event }) {
   const id = Number(event.id);
   const judul = event.judul ?? "";
   const kategori = event.kategori ?? "Event";
   const s = styleKategori(kategori);
 
-  const kuota = Math.max(0, Number(event.kuota) || 0);
   const terisi = Math.max(0, Number(event.terisi) || 0);
-  const sisa = Math.max(0, kuota - terisi);
-  const persen = kuota > 0 ? Math.min(100, Math.round((terisi / kuota) * 100)) : 0;
+  const sisa = sisaTiket(event);
+  const persen = persenTerisi(event);
   const habis = sisa === 0;
   const harga = Math.max(0, Number(event.harga) || 0);
 
@@ -125,7 +137,9 @@ export default function KartuEvent({ event }: { event: Event }) {
 
   function toggleFavorit() {
     const fav = bacaFavorit();
-    const baru = fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id];
+    const baru = fav.includes(id)
+      ? fav.filter((x) => x !== id)
+      : [...fav, id];
     setSuka(baru.includes(id));
     try {
       localStorage.setItem(KUNCI, JSON.stringify(baru));
@@ -142,7 +156,7 @@ export default function KartuEvent({ event }: { event: Event }) {
 
   return (
     <article
-      className={`group relative flex flex-col overflow-hidden rounded- border border-white/10 bg-[#1E103A]/90 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur transition duration-500 hover:-translate-y-2 ${s.glow} ${s.border}`}
+      className={`group relative flex flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#1E103A]/90 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur transition duration-500 hover:-translate-y-2 ${s.glow} ${s.border}`}
     >
       <Link
         href={`/event/${id}`}
@@ -172,7 +186,10 @@ export default function KartuEvent({ event }: { event: Event }) {
         )}
 
         <div className="absolute inset-0 bg-linear-to-t from-[#120826]/95 via-[#120826]/20 to-transparent" />
-        <div className="absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/25 to-transparent transition duration-1000 group-hover:translate-x-full" />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/25 to-transparent transition duration-1000 group-hover:translate-x-full"
+        />
 
         <span
           className={`absolute left-4 top-4 max-w-[calc(100%-5.5rem)] truncate rounded-full px-3.5 py-1.5 text- font-black tracking-wide shadow-lg backdrop-blur ${s.badge}`}
@@ -181,9 +198,11 @@ export default function KartuEvent({ event }: { event: Event }) {
         </span>
 
         <div className="absolute bottom-14 left-4 right-4">
-          <div className="flex items-center justify-between text- font-bold text-white/90">
-            <span>🔥 {persen}% tiket habis</span>
-            <span>{habis ? "HABIS" : `${sisa} tersisa`}</span>
+          <div className="flex items-center justify-between gap-2 text- font-bold text-white/90">
+            <span className="truncate">🔥 {persen}% tiket habis</span>
+            <span className="shrink-0 whitespace-nowrap">
+              {habis ? "HABIS" : `${sisa} tersisa`}
+            </span>
           </div>
           <div
             className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/25"
@@ -201,11 +220,11 @@ export default function KartuEvent({ event }: { event: Event }) {
         </div>
 
         <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
-          <span className="rounded-full bg-black/50 px-3 py-1.5 text- font-black text-white ring-1 ring-white/20 backdrop-blur">
-            📅 {String(event.tanggal ?? "").slice(0, 10) || "-"}
+          <span className="min-w-0 truncate rounded-full bg-black/50 px-3 py-1.5 text- font-black text-white ring-1 ring-white/20 backdrop-blur">
+            📅 {tanggalPendek(String(event.tanggal ?? ""))}
           </span>
           <span
-            className={`rounded-full px-3.5 py-1.5 text- font-black shadow-lg ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text- font-black shadow-lg ${
               harga === 0
                 ? "bg-linear-to-r from-emerald-400 to-teal-400 text-white"
                 : "bg-linear-to-r from-amber-400 to-orange-500 text-zinc-900"
@@ -229,7 +248,7 @@ export default function KartuEvent({ event }: { event: Event }) {
             : "bg-black/40 text-white ring-1 ring-white/30 hover:bg-pink-500"
         }`}
       >
-        {suka ? "❤" : "♡"}
+        <span aria-hidden="true">{suka ? "❤" : "♡"}</span>
       </button>
 
       <div className="pointer-events-none relative flex flex-1 flex-col p-5">
@@ -240,11 +259,11 @@ export default function KartuEvent({ event }: { event: Event }) {
         </h3>
 
         <p className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="max-w-full truncate rounded-full border border-white/10 bg-white/8 px-2.5 py-1 text- font-bold text-white/80">
+          <span className="max-w-full truncate rounded-full border border-white/10 bg-white/10 px-2.5 py-1 text- font-bold text-white/80">
             📍 {event.lokasi || "-"}
           </span>
           <span
-            className={`rounded-full border px-2.5 py-1 text- font-bold ${
+            className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text- font-bold ${
               habis
                 ? "border-red-500/30 bg-red-500/15 text-red-300"
                 : "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
@@ -264,7 +283,10 @@ export default function KartuEvent({ event }: { event: Event }) {
           </span>
           <span className="flex min-h-11 items-center gap-1.5 rounded-full bg-white/10 px-4 py-2.5 text-xs font-black text-white ring-1 ring-white/20 transition group-hover:bg-linear-to-r group-hover:from-amber-400 group-hover:to-pink-500">
             Lihat Detail
-            <span className="transition group-hover:translate-x-1" aria-hidden="true">
+            <span
+              className="transition group-hover:translate-x-1"
+              aria-hidden="true"
+            >
               →
             </span>
           </span>
