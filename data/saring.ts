@@ -1,11 +1,14 @@
-import type { Event } from "@/data/events";
+// data/saring.ts
+import { sisaTiket, type Event } from "@/data/events";
 
-export const PER_HALAMAN = 4;
+export const PER_HALAMAN = 6;
+
+export type Urutan = "tanggal" | "harga" | "mahal" | "nama";
 
 export type Saringan = {
   cari: string;
   kategori: string;
-  urut: string;
+  urut: Urutan;
   sisa: boolean;
   max: number | null;
   hal: number;
@@ -13,71 +16,94 @@ export type Saringan = {
 
 type IsiURL = { [kunci: string]: string | string[] | undefined };
 
-// BARU: helper sisa, karena di type Event gak ada field 'sisa'
-// sisa = kuota - terisi (dari Supabase), biar konsisten sama Katalog + Detail + Pesan + Favorit
-function sisaTiket(e: Event) {
-  return Math.max(0, (e.kuota ?? 0) - (e.terisi ?? 0));
-}
+const URUTAN_SAH: Urutan[] = ["tanggal", "harga", "mahal", "nama"];
 
-// Ubah isi URL (atau tidak ada) jadi saringan yang aman dipakai
 export function bacaSaringan(isi: IsiURL): Saringan {
   const teks = (kunci: string) => {
     const nilai = isi[kunci];
-    return typeof nilai === "string" ? nilai : "";
+    return typeof nilai === "string" ? nilai.trim() : "";
   };
-  const max = Number(teks("max"));
+
+  const maxTeks = teks("max");
+  const max = Number(maxTeks);
   const hal = Number(teks("hal"));
+  const urut = teks("urut") as Urutan;
+
   return {
-    cari: teks("cari"),
-    kategori: teks("kategori") || "Semua",
-    urut: teks("urut") || "tanggal",
+    cari: teks("cari").slice(0, 80),
+    kategori: teks("kategori").slice(0, 30) || "Semua",
+    urut: URUTAN_SAH.includes(urut) ? urut : "tanggal",
     sisa: teks("sisa") === "1",
-    max: teks("max") !== "" && !isNaN(max) && max >= 0 ? max : null,
-    hal: Number.isInteger(hal) && hal > 1 ? hal : 1,
+    max:
+      maxTeks !== "" && Number.isFinite(max) && max >= 0
+        ? Math.min(1_000_000, Math.round(max))
+        : null,
+    hal: Number.isInteger(hal) && hal > 1 ? Math.min(hal, 10_000) : 1,
   };
 }
 
-export function saringEvents(events: Event[], s: Saringan) {
-  const hasil = events.filter(
-    (e) =>
-      // SEBELUM: e.judul.toLowerCase() -> bisa crash kalau judul undefined. SESUDAH: (e.judul ?? "")
-      (e.judul ?? "").toLowerCase().includes(s.cari.toLowerCase()) &&
-      (s.kategori === "Semua" || e.kategori === s.kategori) &&
-      // ERROR SEBELUM: e.sisa gak ada di type Event -> SESUDAH: sisaTiket(e) = kuota - terisi
-      (!s.sisa || sisaTiket(e) > 0) &&
-      // SEBELUM: e.harga bisa undefined -> SESUDAH: (e.harga ?? 0)
-      (s.max === null || (e.harga ?? 0) <= s.max),
-  );
+export function saringEvents(events: Event[], s: Saringan): Event[] {
+  const kata = s.cari.trim().toLowerCase();
+  const kategori = s.kategori.trim().toLowerCase();
+
+  const hasil = (Array.isArray(events) ? events : []).filter((e) => {
+    const cocokKata =
+      !kata ||
+      (e.judul ?? "").toLowerCase().includes(kata) ||
+      (e.lokasi ?? "").toLowerCase().includes(kata) ||
+      (e.kategori ?? "").toLowerCase().includes(kata);
+
+    const cocokKategori =
+      kategori === "semua" ||
+      (e.kategori ?? "").trim().toLowerCase() === kategori;
+
+    const cocokSisa = !s.sisa || sisaTiket(e) > 0;
+    const cocokHarga = s.max === null || (Number(e.harga) || 0) <= s.max;
+
+    return cocokKata && cocokKategori && cocokSisa && cocokHarga;
+  });
+
+  const harga = (e: Event) => Math.max(0, Number(e.harga) || 0);
+  const tanggal = (e: Event) => String(e.tanggal ?? "").slice(0, 10);
+
   return [...hasil].sort((a, b) => {
-    if (s.urut === "harga") return (a.harga ?? 0) - (b.harga ?? 0);
-    // SEBELUM: a.judul.localeCompare -> bisa crash kalau judul undefined. SESUDAH: (a.judul ?? "")
-    if (s.urut === "nama") return (a.judul ?? "").localeCompare(b.judul ?? "");
-    // SEBELUM: a.tanggal.localeCompare -> bisa crash kalau tanggal undefined. SESUDAH: (a.tanggal ?? "")
-    return (a.tanggal ?? "").localeCompare(b.tanggal ?? "");
+    let beda = 0;
+    if (s.urut === "harga") beda = harga(a) - harga(b);
+    else if (s.urut === "mahal") beda = harga(b) - harga(a);
+    else if (s.urut === "nama") {
+      beda = (a.judul ?? "").localeCompare(b.judul ?? "", "id");
+    } else {
+      beda = tanggal(a).localeCompare(tanggal(b));
+    }
+    // Penentu akhir biar urutannya tidak berubah-ubah tiap render.
+    return beda !== 0 ? beda : Number(a.id) - Number(b.id);
   });
 }
 
-// Alamat katalog untuk halaman tertentu, tanpa kehilangan saringan yang sedang dipakai.
-export function alamatKatalog(s: Saringan, hal: number) {
+export function alamatKatalog(s: Saringan, hal: number): string {
   const q = new URLSearchParams();
   if (s.cari) q.set("cari", s.cari);
-  if (s.kategori !== "Semua") q.set("kategori", s.kategori);
+  if (s.kategori && s.kategori !== "Semua") q.set("kategori", s.kategori);
   if (s.urut !== "tanggal") q.set("urut", s.urut);
   if (s.sisa) q.set("sisa", "1");
   if (s.max !== null) q.set("max", String(s.max));
-  if (hal > 1) q.set("hal", String(hal));
+  if (Number.isInteger(hal) && hal > 1) q.set("hal", String(hal));
   const teks = q.toString();
   return teks ? `/event?${teks}` : "/event";
 }
 
-// Potong hasil saringan jadi per halaman - biar KatalogInteraktif gak perlu ngitung manual
 export function potongHalaman<T>(items: T[], hal: number) {
-  const totalHal = Math.max(1, Math.ceil(items.length / PER_HALAMAN));
-  const halAman = Math.min(Math.max(1, hal), totalHal);
+  const daftar = Array.isArray(items) ? items : [];
+  const totalHal = Math.max(1, Math.ceil(daftar.length / PER_HALAMAN));
+  const halAman = Math.min(
+    Math.max(1, Number.isInteger(hal) ? hal : 1),
+    totalHal
+  );
   const mulai = (halAman - 1) * PER_HALAMAN;
   return {
-    items: items.slice(mulai, mulai + PER_HALAMAN),
+    items: daftar.slice(mulai, mulai + PER_HALAMAN),
     totalHal,
     hal: halAman,
+    total: daftar.length,
   };
 }

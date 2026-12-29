@@ -1,138 +1,294 @@
-// app/event/page.tsx - KATALOG EVENT - VERSI PALING AMPUH (SERVER, BUKAN CLIENT!)
-// Fix: Katalog 0 event padahal Admin 6 event
-// Penyebab: Katalog lama pake NEXT_PUBLIC_ANON_KEY (publik, kena RLS + Invalid API key)
-// Solusi: Katalog baru pake SERVER + SECRET_KEY (kayak Admin), bypass RLS, PASTI muncul!
-
+// app/event/page.tsx - KATALOG EVENT (SERVER)
+import Link from "next/link";
 import { createClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
 
 function getSupabase() {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const url =
+    process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "";
+
+  // Katalog itu publik, jadi pakai kunci publik + policy SELECT untuk anon.
+  // Secret key hanya cadangan sementara, bukan solusi permanen.
   const key =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     "";
-  return createClient(url, key);
+
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
 }
 
-function ambilJudul(ev: any) { return ev?.judul || ev?.title || ev?.nama || ev?.name || "(Tanpa Judul)"; }
-function ambilKategori(ev: any) { return ev?.kategori || ev?.category || "Event"; }
-function ambilTanggal(ev: any) { return ev?.tanggal || ev?.date || ""; }
-function ambilLokasi(ev: any) { return ev?.lokasi || ev?.location || ""; }
-function ambilHarga(ev: any) { return Number(ev?.harga ?? ev?.price ?? 0); }
-function ambilKuota(ev: any) { return Number(ev?.kuota ?? ev?.quota ?? 0); }
-function ambilTerisi(ev: any) { return Number(ev?.terisi ?? 0); }
-function ambilGambar(ev: any) { return ev?.gambar || ev?.image || ev?.image_url || "https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=800"; }
-function ambilDeskripsi(ev: any) { return ev?.deskripsi || ev?.description || ""; }
+type EventRow = {
+  id: number;
+  judul?: string | null;
+  kategori?: string | null;
+  tanggal?: string | null;
+  lokasi?: string | null;
+  harga?: number | null;
+  kuota?: number | null;
+  terisi?: number | null;
+  gambar?: string | null;
+  deskripsi?: string | null;
+};
 
-export default async function KatalogEventPage({ searchParams }: { searchParams: Promise<{ q?: string; kategori?: string }> }) {
+const KATEGORIS = ["Semua", "Workshop", "Olahraga", "Musik", "Bazar", "Lomba", "Seminar"];
+
+function rupiah(n: number) {
+  return `Rp ${n.toLocaleString("id-ID")}`;
+}
+
+export default async function KatalogEventPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[]; kategori?: string | string[] }>;
+}) {
   const params = await searchParams;
-  const q = (params.q || "").toLowerCase();
-  const filterKategori = params.kategori || "Semua";
+  const qMentah = Array.isArray(params.q) ? params.q[0] : params.q;
+  const kategoriMentah = Array.isArray(params.kategori)
+    ? params.kategori[0]
+    : params.kategori;
 
-  let list: any[] = [];
-  let loadError = "";
-  try {
-    const supabase = getSupabase();
-    const { data, error } = await supabase.from("events").select("*");
-    if (error) loadError = error.message;
-    else list = data || [];
-  } catch (e: any) { loadError = e?.message || "Gagal ambil data"; }
+  const q = (qMentah || "").trim().slice(0, 100);
+  const qKecil = q.toLowerCase();
+  const filterKategori = KATEGORIS.includes(kategoriMentah || "")
+    ? (kategoriMentah as string)
+    : "Semua";
 
-  // Filter di server (biar search + kategori langsung jalan, gak perlu JS client)
-  let tampil = list.filter((ev: any) => {
-    const judul = ambilJudul(ev).toLowerCase();
-    const kategori = ambilKategori(ev);
-    const lokasi = ambilLokasi(ev).toLowerCase();
+  let list: EventRow[] = [];
+  let gagal = false;
+
+  const supabase = getSupabase();
+  if (!supabase) {
+    gagal = true;
+  } else {
+    const { data, error } = await supabase
+      .from("events")
+      .select("id,judul,kategori,tanggal,lokasi,harga,kuota,terisi,gambar,deskripsi")
+      .order("tanggal", { ascending: true })
+      .limit(200);
+
+    if (error) {
+      console.error("Gagal ambil katalog event:", error.message);
+      gagal = true;
+    } else {
+      list = (data || []) as EventRow[];
+    }
+  }
+
+  const tampil = list.filter((ev) => {
+    const judul = (ev.judul || "").toLowerCase();
+    const kategori = ev.kategori || "Event";
+    const lokasi = (ev.lokasi || "").toLowerCase();
     if (filterKategori !== "Semua" && kategori !== filterKategori) return false;
-    if (q && !judul.includes(q) && !lokasi.includes(q) && !kategori.toLowerCase().includes(q)) return false;
+    if (
+      qKecil &&
+      !judul.includes(qKecil) &&
+      !lokasi.includes(qKecil) &&
+      !kategori.toLowerCase().includes(qKecil)
+    ) {
+      return false;
+    }
     return true;
   });
-  tampil = tampil.sort((a: any, b: any) => String(ambilTanggal(a)).localeCompare(String(ambilTanggal(b))));
 
-  const totalGratis = tampil.filter((ev: any) => ambilHarga(ev) === 0).length;
-  const kategoris = ["Semua", "Workshop", "Olahraga", "Musik", "Bazar", "Lomba", "Seminar"];
+  const totalGratis = tampil.filter((ev) => Number(ev.harga || 0) === 0).length;
 
   return (
-    <main style={{ minHeight: "100vh", background: "#120826", color: "white", padding: "28px 16px 60px", fontFamily: "system-ui" }}>
-      <div style={{ maxWidth: 1100, margin: "0 auto" }}>
-        {/* HEADER KATALOG - SAMA KAYAK SCREENSHOT LO, TAPI ANGKA-NYA UDAH BENER */}
-        <div style={{ background: "linear-gradient(135deg,#1E103A,#4C1D95,#7C3AED)", borderRadius: 24, padding: 32, position: "relative", overflow: "hidden" }}>
-          <span style={{ background: "#F59E0B", color: "#120826", fontSize: 11, fontWeight: 900, padding: "5px 10px", borderRadius: 999 }}>🎪 KATALOG EVENT • {tampil.length} EVENT</span>
-          <span style={{ position: "absolute", top: 16, right: 16, background: "#F472B6", fontSize: 11, fontWeight: 900, padding: "5px 10px", borderRadius: 999 }}>● LIVE!</span>
-          <h1 style={{ fontSize: 44, fontWeight: 900, lineHeight: 1.05, margin: "16px 0 0" }}>Cari Event Seru,<br /><span style={{ background: "linear-gradient(90deg,#FBBF24,#F472B6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>Pesan</span> & <span style={{ color: "white" }}>Hadir!</span></h1>
-          <p style={{ color: "#C4B5FD", marginTop: 12 }}>Semua event sekolah dalam satu tempat — dari Supabase, update real-time. Tinggal cari, klik, pesan!</p>
+    <main className="min-h-screen w-full bg-[#120826] px-4 pb-16 pt-7 text-white sm:px-6">
+      <div className="mx-auto w-full max-w-6xl">
+        <div className="relative overflow-hidden rounded- bg-linear-to-br from-[#1E103A] via-[#4C1D95] to-[#7C3AED] p-6 sm:p-8">
+          <div className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-pink-500/30 blur-3xl" />
+          <div className="relative">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-amber-400 px-3 py-1.5 text- font-black text-[#120826]">
+                🎪 KATALOG EVENT • {tampil.length} EVENT
+              </span>
+            </div>
 
-          {/* SEARCH - PAKE FORM BIAR JALAN TANPA JS CLIENT */}
-          <form action="/event" method="get" style={{ display: "flex", gap: 10, marginTop: 20, flexWrap: "wrap" }}>
-            <input name="q" defaultValue={params.q || ""} placeholder="Cari event, misal: Futsal, Musik, Workshop..." style={{ flex: "1 1 280px", padding: 14, borderRadius: 999, border: "1px solid #7C3AED", background: "#120826", color: "white", outline: "none" }} />
-            <select name="kategori" defaultValue={filterKategori} style={{ padding: 14, borderRadius: 999, border: "1px solid #7C3AED", background: "#120826", color: "white" }}>
-              {kategoris.map((k) => <option key={k} value={k}>{k === "Semua" ? "Semua Kategori" : k}</option>)}
-            </select>
-            <button type="submit" style={{ padding: "14px 22px", borderRadius: 999, border: "none", fontWeight: 900, cursor: "pointer", color: "white", background: "linear-gradient(90deg,#F59E0B,#F472B6)" }}>🔍 Cari</button>
-          </form>
+            <h1 className="mt-4 text-4xl font-black leading-[1.05] sm:text-5xl">
+              Cari Event Seru,
+              <br />
+              <span className="bg-linear-to-r from-amber-300 to-pink-400 bg-clip-text text-transparent">
+                Pesan
+              </span>{" "}
+              &amp; Hadir!
+            </h1>
+            <p className="mt-3 max-w-xl text-sm leading-relaxed text-violet-200">
+              Semua event sekolah dalam satu tempat. Tinggal cari, klik, pesan!
+            </p>
 
-          <div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
-            <span style={{ background: "#2E1065", padding: "6px 12px", borderRadius: 999, fontSize: 13 }}>🎟️ {tampil.length} Event Tersedia</span>
-            <span style={{ background: "#2E1065", padding: "6px 12px", borderRadius: 999, fontSize: 13 }}>🆓 {totalGratis} Gratis</span>
-            <span style={{ background: "#2E1065", padding: "6px 12px", borderRadius: 999, fontSize: 13 }}>⚡ Update dari Supabase</span>
+            <form action="/event" method="get" className="mt-5 flex flex-wrap gap-2.5">
+              <input
+                name="q"
+                defaultValue={q}
+                maxLength={100}
+                placeholder="Cari event, misal: Futsal, Musik, Workshop..."
+                className="min-h-12 min-w-0 flex-1 basis-64 rounded-full border border-violet-600 bg-[#120826] px-5 py-3.5 text-base text-white outline-none placeholder:text-white/35 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/30"
+              />
+              <select
+                name="kategori"
+                defaultValue={filterKategori}
+                className="min-h-12 rounded-full border border-violet-600 bg-[#120826] px-4 py-3.5 text-base text-white outline-none focus:border-amber-400"
+              >
+                {KATEGORIS.map((k) => (
+                  <option key={k} value={k}>
+                    {k === "Semua" ? "Semua Kategori" : k}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="min-h-12 rounded-full bg-linear-to-r from-amber-400 to-pink-500 px-6 py-3.5 font-black text-white transition hover:scale-[1.03]"
+              >
+                🔍 Cari
+              </button>
+            </form>
+
+            <div className="mt-4 flex flex-wrap gap-2 text-">
+              <span className="rounded-full bg-[#2E1065] px-3 py-1.5">
+                🎟 {tampil.length} Event Tersedia
+              </span>
+              <span className="rounded-full bg-[#2E1065] px-3 py-1.5">
+                🆓 {totalGratis} Gratis
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* TOMBOL KATEGORI */}
-        <div style={{ display: "flex", gap: 8, marginTop: 20, flexWrap: "wrap" }}>
-          {kategoris.map((k) => (
-            <a key={k} href={`/event?kategori=${k}${q ? `&q=${q}` : ""}`} style={{ padding: "8px 16px", borderRadius: 999, fontWeight: 800, fontSize: 13, textDecoration: "none", color: filterKategori === k ? "white" : "#C4B5FD", background: filterKategori === k ? "linear-gradient(90deg,#F59E0B,#F472B6)" : "#1E103A", border: "1px solid #4C1D95" }}>{k === "Semua" ? "🏠 Semua" : `🎪 ${k}`}</a>
-          ))}
+        <div className="mt-5 flex flex-wrap gap-2">
+          {KATEGORIS.map((k) => {
+            const query = new URLSearchParams();
+            if (k !== "Semua") query.set("kategori", k);
+            if (q) query.set("q", q);
+            const href = query.toString() ? `/event?${query.toString()}` : "/event";
+            const aktif = filterKategori === k;
+            return (
+              <Link
+                key={k}
+                href={href}
+                className={`inline-flex min-h-11 items-center rounded-full border px-4 py-2 text- font-extrabold transition ${
+                  aktif
+                    ? "border-transparent bg-linear-to-r from-amber-400 to-pink-500 text-white"
+                    : "border-[#4C1D95] bg-[#1E103A] text-violet-200 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {k === "Semua" ? "🏠 Semua" : `🎪 ${k}`}
+              </Link>
+            );
+          })}
         </div>
 
-        <p style={{ color: "#C4B5FD", marginTop: 16 }}>Menampilkan <b style={{ color: "#FBBF24" }}>{tampil.length} event</b> {filterKategori !== "Semua" ? `kategori ${filterKategori}` : ""} {q ? `untuk "${q}"` : ""}</p>
+        <p className="mt-4 text-sm text-violet-200">
+          Menampilkan <b className="text-amber-300">{tampil.length} event</b>
+          {filterKategori !== "Semua" ? ` kategori ${filterKategori}` : ""}
+          {q ? ` untuk "${q}"` : ""}
+        </p>
 
-        {loadError && <div style={{ marginTop: 16, background: "#7F1D1D", border: "1px solid #F87171", padding: 14, borderRadius: 14, fontWeight: 700 }}>⚠️ Gagal ambil Supabase: {loadError} • Cek SUPABASE_SECRET_KEY di Vercel bro!</div>}
+        {gagal && (
+          <div className="mt-4 rounded-2xl border border-red-400/50 bg-red-950/70 p-4 text-sm font-bold text-red-200">
+            ⚠ Data event lagi gagal dimuat. Coba refresh sebentar lagi.
+          </div>
+        )}
 
-        {/* DAFTAR EVENT */}
-        {tampil.length === 0 ? (
-          <div style={{ marginTop: 20, background: "#1E103A", border: "1px dashed #7C3AED", borderRadius: 18, padding: 40, textAlign: "center" }}>
-            <div style={{ fontSize: 40 }}>🔍</div>
-            <b style={{ fontSize: 18 }}>Event tidak ditemukan</b>
-            <p style={{ color: "#A78BFA", fontSize: 13 }}>Coba kata kunci atau kategori lain.</p>
-            <a href="/event" style={{ display: "inline-block", marginTop: 10, background: "linear-gradient(90deg,#F59E0B,#F472B6)", color: "white", padding: "10px 20px", borderRadius: 999, fontWeight: 900, textDecoration: "none" }}>Tampilkan Semua Event</a>
+        {!gagal && tampil.length === 0 ? (
+          <div className="mt-5 rounded- border border-dashed border-violet-600 bg-[#1E103A] p-10 text-center">
+            <div className="text-4xl">🔍</div>
+            <p className="mt-2 text-lg font-black">Event tidak ditemukan</p>
+            <p className="mt-1 text- text-violet-300">
+              Coba kata kunci atau kategori lain.
+            </p>
+            <Link
+              href="/event"
+              className="mt-4 inline-flex min-h-12 items-center rounded-full bg-linear-to-r from-amber-400 to-pink-500 px-6 py-3 font-black text-white transition hover:scale-[1.03]"
+            >
+              Tampilkan Semua Event
+            </Link>
           </div>
         ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 16, marginTop: 20 }}>
-            {tampil.map((ev: any) => {
-              const judul = ambilJudul(ev); const kategori = ambilKategori(ev); const tanggal = ambilTanggal(ev); const lokasi = ambilLokasi(ev);
-              const harga = ambilHarga(ev); const kuota = ambilKuota(ev); const terisi = ambilTerisi(ev); const sisa = kuota - terisi;
-              const gambar = ambilGambar(ev); const deskripsi = ambilDeskripsi(ev);
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {tampil.map((ev) => {
+              const judul = ev.judul || "(Tanpa Judul)";
+              const kategori = ev.kategori || "Event";
+              const harga = Math.max(0, Number(ev.harga) || 0);
+              const kuota = Math.max(0, Number(ev.kuota) || 0);
+              const terisi = Math.max(0, Number(ev.terisi) || 0);
+              const sisa = Math.max(0, kuota - terisi);
+
               return (
-                <a key={ev.id} href={`/event/${ev.id}`} style={{ textDecoration: "none", color: "white", background: "#1E103A", border: "1px solid #4C1D95", borderRadius: 20, overflow: "hidden", display: "block" }}>
-                  <div style={{ position: "relative" }}>
-                    <img src={gambar} alt={judul} style={{ width: "100%", height: 180, objectFit: "cover", display: "block" }} />
-                    <span style={{ position: "absolute", top: 12, right: 12, background: harga === 0 ? "#22C55E" : "#F59E0B", color: "#120826", fontSize: 12, fontWeight: 900, padding: "5px 10px", borderRadius: 999 }}>{harga === 0 ? "GRATIS" : `Rp ${harga.toLocaleString("id-ID")}`}</span>
-                    <span style={{ position: "absolute", top: 12, left: 12, background: "#120826", fontSize: 11, fontWeight: 900, padding: "5px 10px", borderRadius: 999 }}>{kategori}</span>
+                <Link
+                  key={ev.id}
+                  href={`/event/${ev.id}`}
+                  className="group block overflow-hidden rounded-[1.5rem] border border-[#4C1D95] bg-[#1E103A] text-white transition hover:-translate-y-1 hover:border-pink-400/50"
+                >
+                  <div className="relative">
+                    {ev.gambar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={ev.gambar}
+                        alt={judul}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="block h-44 w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-44 w-full items-center justify-center bg-linear-to-br from-violet-600 via-pink-500 to-orange-400 text-6xl">
+                        🎪
+                      </div>
+                    )}
+                    <span
+                      className={`absolute right-3 top-3 rounded-full px-2.5 py-1 text-xs font-black text-[#120826] ${
+                        harga === 0 ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    >
+                      {harga === 0 ? "GRATIS" : rupiah(harga)}
+                    </span>
+                    <span className="absolute left-3 top-3 rounded-full bg-[#120826]/90 px-2.5 py-1 text- font-black">
+                      {kategori}
+                    </span>
                   </div>
-                  <div style={{ padding: 18 }}>
-                    <b style={{ fontSize: 18, lineHeight: 1.3, display: "block" }}>{judul}</b>
-                    <div style={{ color: "#C4B5FD", fontSize: 13, marginTop: 8 }}>📅 {tanggal} • 📍 {lokasi}</div>
-                    <div style={{ color: "#A78BFA", fontSize: 12, marginTop: 6 }}>{deskripsi || "Tanpa deskripsi"}</div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14 }}>
-                      <span style={{ fontSize: 13, color: "#C4B5FD" }}>🎟️ Sisa {sisa}/{kuota}</span>
-                      <span style={{ background: "linear-gradient(90deg,#F59E0B,#F472B6)", padding: "8px 14px", borderRadius: 999, fontWeight: 900, fontSize: 13 }}>Lihat →</span>
+
+                  <div className="p-5">
+                    <b className="block wrap-break-word text-lg leading-snug group-hover:text-pink-300">
+                      {judul}
+                    </b>
+                    <div className="mt-2 wrap-break-word text- text-violet-200">
+                      📅 {ev.tanggal || "-"} • 📍 {ev.lokasi || "-"}
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-violet-300">
+                      {ev.deskripsi || "Tanpa deskripsi"}
+                    </p>
+                    <div className="mt-4 flex items-center justify-between gap-3">
+                      <span className="text- text-violet-200">
+                        {sisa === 0 ? "🔴 Habis" : `🎟 Sisa ${sisa}/${kuota}`}
+                      </span>
+                      <span className="rounded-full bg-linear-to-r from-amber-400 to-pink-500 px-4 py-2 text- font-black">
+                        Lihat →
+                      </span>
                     </div>
                   </div>
-                </a>
+                </Link>
               );
             })}
           </div>
         )}
 
-        {/* BANNER BAWAH - SAMA KAYAK SCREENSHOT LO */}
-        <div style={{ marginTop: 28, background: "linear-gradient(90deg,#8B5CF6,#F472B6,#F59E0B)", borderRadius: 20, padding: 24, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-          <div><div style={{ fontSize: 12, fontWeight: 900, letterSpacing: 1 }}>⚡ JANGAN DITUNDA</div><b style={{ fontSize: 20 }}>Jangan Sampai Kehabisan Tiket! 🎟️</b><div style={{ fontSize: 13, opacity: 0.9 }}>Event favorit kamu bisa habis kapan aja. Cek sekarang, pesan sekarang.</div></div>
-          <a href="/event" style={{ background: "#120826", color: "white", padding: "12px 20px", borderRadius: 999, fontWeight: 900, textDecoration: "none" }}>Lihat Event →</a>
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 rounded-[1.5rem] bg-linear-to-r from-violet-500 via-pink-500 to-amber-400 p-6">
+          <div className="min-w-0">
+            <div className="text-xs font-black tracking-widest">⚡ JANGAN DITUNDA</div>
+            <b className="mt-1 block text-xl">Jangan Sampai Kehabisan Tiket! 🎟</b>
+            <div className="text- text-white/90">
+              Event favorit kamu bisa habis kapan aja. Cek sekarang, pesan sekarang.
+            </div>
+          </div>
+          <Link
+            href="/event"
+            className="inline-flex min-h-12 shrink-0 items-center rounded-full bg-[#120826] px-6 py-3 font-black text-white ring-1 ring-white/25 transition hover:scale-[1.03]"
+          >
+            Lihat Event →
+          </Link>
         </div>
       </div>
     </main>

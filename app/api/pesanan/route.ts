@@ -1,152 +1,269 @@
-// app/api/pesanan/route.ts - FIX FINAL: Baca 2 nama + Gak maksa created_at + Error-nya jujur
+// app/api/pesanan/route.ts
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
-
-// POTONGAN WAJIB - HARUS ADA DI SEMUA FILE app/api/**/route.ts
-function supabaseAdmin() {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-  const key =
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    "";
-  if (!url || !key) throw new Error("SUPABASE_URL / KEY belum ada di .env.local / Vercel Env");
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-}
-
-// Buat fallback ke ANON kalau SECRET-nya salah (Invalid API key)
-function supabaseAnon() {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-  const anonKey =
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    "";
-  if (!url || !anonKey) return null;
-  return createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-}
-
-type PesananRow = {
-  id?: number | string;
-  nomor?: string;
-  nama?: string;
-  email?: string;
-  event_id?: number;
-  judul?: string;
-  jumlah?: number;
-  total?: number;
-  created_at?: string;
-};
+import { NAMA_COOKIE, tokenSah } from "@/lib/sesi";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-// GET /api/pesanan - FIX: Jangan order by created_at, tabel lo belum tentu punya kolom itu
-export async function GET() {
-  try {
-    const sb = supabaseAdmin();
+const KOLOM = "nomor,nama,email,event_id,judul,jumlah,total";
+const MAKS_TIKET = 10;
 
-    // COBA 1: Ambil semua, tanpa order (paling aman, gak maksa kolom apapun)
-    let { data, error } = await sb.from("pesanan").select("*");
+function supabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const key =
+    process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  if (!url || !key) return null;
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
-    // FIX: Kalau SECRET_KEY salah (Invalid API key), coba lagi pake ANON_KEY
-    if (error && error.message.includes("Invalid API key")) {
-      console.warn("SERVICE / SECRET KEY salah, nyoba pake ANON_KEY...");
-      const anon = supabaseAnon();
-      if (anon) {
-        const retry = await anon.from("pesanan").select("*");
-        data = retry.data;
-        error = retry.error;
-      }
-    }
+async function sudahMasukAdmin(): Promise<boolean> {
+  return tokenSah((await cookies()).get(NAMA_COOKIE)?.value);
+}
 
-    // Kalau gagal, kasih tau error ASLI-nya dari Supabase, jangan ditutup-tutupin
+function teks(nilai: unknown, maks: number): string {
+  return String(nilai ?? "").trim().slice(0, maks);
+}
+
+function emailSah(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+const belumKonfigurasi = () =>
+  NextResponse.json({ ok: false, error: "Server belum dikonfigurasi." }, { status: 500 });
+
+// GET /api/pesanan
+// Admin: semua pesanan. User: wajib ?nomor=...&email=... dan harus cocok.
+export async function GET(req: Request) {
+  const sb = supabaseAdmin();
+  if (!sb) return belumKonfigurasi();
+
+  if (await sudahMasukAdmin()) {
+    const { data, error } = await sb
+      .from("pesanan")
+      .select(KOLOM)
+      .limit(500);
+
     if (error) {
-      console.error("Supabase GET pesanan error ASLI:", error);
+      console.error("Supabase GET pesanan error:", error);
       return NextResponse.json(
-        {
-          ok: false,
-          error: `Supabase nolak: ${error.message} (code: ${error.code}) - ${error.details || ""} - ${error.hint || ""}`,
-        },
+        { ok: false, error: "Gagal mengambil data pesanan." },
         { status: 500 }
       );
     }
+    return NextResponse.json({ ok: true, pesanan: data ?? [] });
+  }
 
-    const list: PesananRow[] = (data ?? []) as PesananRow[];
+  const { searchParams } = new URL(req.url);
+  const nomor = teks(searchParams.get("nomor"), 64);
+  const email = teks(searchParams.get("email"), 150).toLowerCase();
 
-    // Tempel judul dari events - DIBIKIN AMAN, kalau events error, pesanan tetep jalan
-    try {
-      if (list.length > 0) {
-        const ids = [...new Set(list.map((p) => Number(p.event_id)).filter(Boolean))];
-        if (ids.length > 0) {
-          const { data: events } = await sb.from("events").select("id, judul").in("id", ids);
-          const mapJudul = new Map(
-            ((events ?? []) as { id: number; judul: string }[]).map((e) => [Number(e.id), e.judul])
-          );
-          for (const p of list) {
-            p.judul = p.judul || mapJudul.get(Number(p.event_id)) || `Event ${p.event_id}`;
-          }
-        }
-      }
-    } catch (e) {
-      console.warn("Gagal tempel judul dari events, tapi pesanan tetep jalan:", e);
-    }
-
-    return NextResponse.json({ ok: true, pesanan: list });
-  } catch (e: unknown) {
-    console.error("GET /api/pesanan catch ASLI:", e);
+  if (!nomor || !emailSah(email)) {
     return NextResponse.json(
-      { ok: false, error: `Gagal ambil pesanan: ${e instanceof Error ? e.message : String(e)}` },
+      { ok: false, error: "Nomor pesanan dan email wajib diisi." },
+      { status: 401 }
+    );
+  }
+
+  const { data, error } = await sb
+    .from("pesanan")
+    .select(KOLOM)
+    .eq("nomor", nomor)
+    .ilike("email", email)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Supabase GET pesanan saya error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Gagal mengambil data pesanan." },
       { status: 500 }
     );
   }
+  if (!data) {
+    return NextResponse.json(
+      { ok: false, error: "Pesanan tidak ditemukan." },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, pesanan: [data] });
 }
 
-// POST /api/pesanan
+// POST /api/pesanan - buat pesanan baru, judul dan total dari server
 export async function POST(req: Request) {
-  try {
-    const body = await req.json().catch(() => ({}));
-    const sb = supabaseAdmin();
-    const nomor = String(body.nomor ?? body.id ?? Date.now());
-    const nama = String(body.nama ?? "");
-    const email = String(body.email ?? "");
-    const eventId = Number(body.eventId ?? body.event_id ?? 0);
-    const judul = String(body.judul ?? "");
-    const jumlah = Number(body.jumlah ?? 1);
-    const total = Number(body.total ?? 0);
-    if (!nama || !eventId) return NextResponse.json({ ok: false, error: "Nama + Event ID wajib ada" }, { status: 400 });
+  const sb = supabaseAdmin();
+  if (!sb) return belumKonfigurasi();
 
-    const { data, error } = await sb
-      .from("pesanan")
-      .upsert({ nomor, nama, email, event_id: eventId, judul, jumlah, total }, { onConflict: "nomor" })
-      .select()
-      .single();
-    if (error) {
-      console.error("Supabase POST pesanan error ASLI:", error);
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ ok: false, error: "Data tidak valid." }, { status: 400 });
+  }
+
+  const nomor = teks(body.nomor ?? body.id, 64);
+  const nama = teks(body.nama, 100);
+  const email = teks(body.email, 150).toLowerCase();
+  const eventId = Number(body.eventId ?? body.event_id);
+  const jumlah = Number(body.jumlah ?? 1);
+
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/.test(nomor) ||
+    nama.length < 3 ||
+    !emailSah(email) ||
+    !Number.isInteger(eventId) ||
+    eventId <= 0 ||
+    !Number.isInteger(jumlah) ||
+    jumlah < 1 ||
+    jumlah > MAKS_TIKET
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Nomor, nama, email, event, dan jumlah wajib valid." },
+      { status: 400 }
+    );
+  }
+
+  const { data: event, error: galatEvent } = await sb
+    .from("events")
+    .select("id,judul,harga,kuota,terisi")
+    .eq("id", eventId)
+    .maybeSingle();
+
+  if (galatEvent) {
+    console.error("Supabase ambil event error:", galatEvent);
+    return NextResponse.json({ ok: false, error: "Gagal membuat pesanan." }, { status: 500 });
+  }
+  if (!event) {
+    return NextResponse.json({ ok: false, error: "Event tidak ditemukan." }, { status: 404 });
+  }
+
+  let terisiBaru: number | null = null;
+  for (let coba = 0; coba < 3 && terisiBaru === null; coba++) {
+    const { data: kini, error } = await sb
+      .from("events")
+      .select("kuota,terisi")
+      .eq("id", eventId)
+      .maybeSingle();
+    if (error || !kini) break;
+
+    const kuota = Math.max(0, Number(kini.kuota) || 0);
+    const terisi = Math.max(0, Number(kini.terisi) || 0);
+    if (terisi + jumlah > kuota) {
       return NextResponse.json(
-        { ok: false, error: `Supabase nolak: ${error.message} (code: ${error.code}) - ${error.details || ""}` },
-        { status: 500 }
+        { ok: false, error: "Kuota event tidak cukup." },
+        { status: 409 }
       );
     }
-    return NextResponse.json({ ok: true, pesanan: data });
-  } catch (e: unknown) {
-    return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Gagal" }, { status: 500 });
+
+    const { data: diubah, error: galatUbah } = await sb
+      .from("events")
+      .update({ terisi: terisi + jumlah })
+      .eq("id", eventId)
+      .eq("terisi", terisi)
+      .select("terisi");
+
+    if (!galatUbah && diubah?.length === 1) terisiBaru = terisi + jumlah;
   }
+
+  if (terisiBaru === null) {
+    return NextResponse.json(
+      { ok: false, error: "Kuota sedang berubah, coba lagi." },
+      { status: 409 }
+    );
+  }
+
+  const harga = Math.max(0, Number(event.harga) || 0);
+  const { data, error } = await sb
+    .from("pesanan")
+    .insert({
+      nomor,
+      nama,
+      email,
+      event_id: eventId,
+      judul: teks(event.judul, 150),
+      jumlah,
+      total: harga * jumlah,
+    })
+    .select(KOLOM)
+    .single();
+
+  if (error) {
+    console.error("Supabase POST pesanan error:", error);
+    await sb
+      .from("events")
+      .update({ terisi: terisiBaru - jumlah })
+      .eq("id", eventId)
+      .eq("terisi", terisiBaru);
+
+    const bentrok = error.code === "23505";
+    return NextResponse.json(
+      {
+        ok: false,
+        error: bentrok ? "Nomor pesanan sudah dipakai." : "Gagal membuat pesanan.",
+      },
+      { status: bentrok ? 409 : 500 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, pesanan: data }, { status: 201 });
 }
 
-// DELETE /api/pesanan?nomor=xxx
+// DELETE /api/pesanan?nomor=xxx&email=xxx
+// Admin boleh tanpa email. User wajib email yang sama dengan pesanan.
 export async function DELETE(req: Request) {
-  try {
-    const { searchParams } = new URL(req.url);
-    const nomor = searchParams.get("nomor");
-    if (!nomor) return NextResponse.json({ ok: false, error: "Nomor wajib ada" }, { status: 400 });
-    const sb = supabaseAdmin();
-    const { error } = await sb.from("pesanan").delete().eq("nomor", nomor);
-    if (error) throw error;
-    return NextResponse.json({ ok: true });
-  } catch (e: unknown) {
-    return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Gagal hapus" }, { status: 500 });
+  const sb = supabaseAdmin();
+  if (!sb) return belumKonfigurasi();
+
+  const { searchParams } = new URL(req.url);
+  const nomor = teks(searchParams.get("nomor"), 64);
+  const email = teks(searchParams.get("email"), 150).toLowerCase();
+  const admin = await sudahMasukAdmin();
+
+  if (!nomor || (!admin && !emailSah(email))) {
+    return NextResponse.json(
+      { ok: false, error: "Nomor pesanan dan email wajib diisi." },
+      { status: 400 }
+    );
   }
+
+  let query = sb.from("pesanan").delete().eq("nomor", nomor);
+  if (!admin) query = query.ilike("email", email);
+
+  const { data: terhapus, error } = await query.select("nomor,event_id,jumlah");
+
+  if (error) {
+    console.error("Supabase DELETE pesanan error:", error);
+    return NextResponse.json({ ok: false, error: "Gagal menghapus pesanan." }, { status: 500 });
+  }
+  if (!terhapus || terhapus.length === 0) {
+    return NextResponse.json({ ok: false, error: "Pesanan tidak ditemukan." }, { status: 404 });
+  }
+
+  // Kembalikan kuota event-nya.
+  const eventId = Number(terhapus[0].event_id);
+  const jumlah = Math.max(0, Number(terhapus[0].jumlah) || 0);
+
+  if (Number.isInteger(eventId) && eventId > 0 && jumlah > 0) {
+    for (let coba = 0; coba < 3; coba++) {
+      const { data: kini, error: galatKini } = await sb
+        .from("events")
+        .select("terisi")
+        .eq("id", eventId)
+        .maybeSingle();
+      if (galatKini || !kini) break;
+
+      const terisi = Math.max(0, Number(kini.terisi) || 0);
+      const { data: diubah } = await sb
+        .from("events")
+        .update({ terisi: Math.max(0, terisi - jumlah) })
+        .eq("id", eventId)
+        .eq("terisi", terisi)
+        .select("terisi");
+
+      if (diubah?.length === 1) break;
+    }
+  }
+
+  return NextResponse.json({ ok: true });
 }

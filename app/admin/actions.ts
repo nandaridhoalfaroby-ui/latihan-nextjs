@@ -1,5 +1,6 @@
 "use server";
 
+// app/admin/actions.ts
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -7,23 +8,56 @@ import { pastikanAdmin } from "@/lib/sesi";
 
 export type HasilEvent = {
   pesan: string;
-  galat: Partial<Record<"judul" | "kategori" | "tanggal" | "lokasi" | "harga" | "kuota" | "terisi" | "gambar", string>>;
+  galat: Partial<
+    Record<
+      "judul" | "kategori" | "tanggal" | "lokasi" | "harga" | "kuota" | "terisi" | "gambar",
+      string
+    >
+  >;
   isi: Record<string, string>;
 };
 
+const KATEGORI_SAH = ["Workshop", "Olahraga", "Musik", "Bazar", "Lomba", "Seminar"];
+
 function segarkan(id?: number) {
+  revalidatePath("/");
   revalidatePath("/admin");
   revalidatePath("/admin/event");
   revalidatePath("/event");
+  revalidatePath("/katalog");
   if (id) revalidatePath(`/event/${id}`);
 }
 
-export async function simpanEvent(sebelum: HasilEvent, formData: FormData): Promise<HasilEvent> {
-  await pastikanAdmin(); // Server Action bisa dipanggil langsung, jadi periksa lagi
+function idSah(teks: string): number | null | "baru" {
+  if (!teks) return "baru";
+  const n = Number(teks);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
 
-  const idTeks = String(formData.get("id") ?? "");
+function tanggalSah(teks: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(teks)) return false;
+  const d = new Date(`${teks}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === teks;
+}
+
+function gambarSah(teks: string): boolean {
+  if (!teks) return true;
+  try {
+    const u = new URL(teks);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export async function simpanEvent(
+  sebelum: HasilEvent,
+  formData: FormData
+): Promise<HasilEvent> {
+  await pastikanAdmin();
+
   const isian = {
-    id: idTeks,
+    id: String(formData.get("id") ?? "").trim(),
     judul: String(formData.get("judul") ?? "").trim(),
     kategori: String(formData.get("kategori") ?? "").trim(),
     tanggal: String(formData.get("tanggal") ?? "").trim(),
@@ -34,26 +68,64 @@ export async function simpanEvent(sebelum: HasilEvent, formData: FormData): Prom
   };
 
   const galat: HasilEvent["galat"] = {};
-  if (isian.judul.length < 3 || isian.judul.length > 80) galat.judul = "Judul 3 sampai 80 huruf.";
-  if (isian.kategori.length < 3 || isian.kategori.length > 30) galat.kategori = "Kategori 3 sampai 30 huruf.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(isian.tanggal) || Number.isNaN(Date.parse(isian.tanggal))) galat.tanggal = "Tanggal tidak valid.";
-  if (isian.lokasi.length < 2) galat.lokasi = "Lokasi minimal 2 huruf.";
-  const harga = Number(isian.harga);
-  if (isian.harga === "" || Number.isNaN(harga) || harga < 0 || harga > 1_000_000) galat.harga = "Harga 0 sampai 1.000.000 (bilangan bulat).";
-  const kuota = Number(isian.kuota);
-  if (!Number.isInteger(kuota) || kuota < 1 || kuota > 1000) galat.kuota = "Kuota 1 sampai 1000 (bilangan bulat).";
+
+  if (isian.judul.length < 3 || isian.judul.length > 80) {
+    galat.judul = "Judul 3 sampai 80 huruf.";
+  }
+  if (!KATEGORI_SAH.includes(isian.kategori)) {
+    galat.kategori = `Pilih salah satu: ${KATEGORI_SAH.join(", ")}.`;
+  }
+  if (!tanggalSah(isian.tanggal)) {
+    galat.tanggal = "Tanggal tidak valid.";
+  }
+  if (isian.lokasi.length < 2 || isian.lokasi.length > 120) {
+    galat.lokasi = "Lokasi 2 sampai 120 huruf.";
+  }
+  if (isian.gambar.length > 1000 || !gambarSah(isian.gambar)) {
+    galat.gambar = "Alamat gambar harus diawali http:// atau https://";
+  }
+
+  const harga = /^\d+$/.test(isian.harga) ? Number(isian.harga) : NaN;
+  if (!Number.isInteger(harga) || harga > 1_000_000) {
+    galat.harga = "Harga 0 sampai 1.000.000 (bilangan bulat, tanpa titik).";
+  }
+
+  const kuota = /^\d+$/.test(isian.kuota) ? Number(isian.kuota) : NaN;
+  if (!Number.isInteger(kuota) || kuota < 1 || kuota > 1000) {
+    galat.kuota = "Kuota 1 sampai 1000 (bilangan bulat).";
+  }
 
   if (Object.keys(galat).length > 0) {
     return { pesan: "Periksa lagi isian yang merah.", galat, isi: isian };
   }
 
-  const id = idTeks ? Number(idTeks) : null;
+  const id = idSah(isian.id);
+  if (id === null) {
+    return { pesan: "Event tidak ditemukan.", galat: {}, isi: isian };
+  }
 
-  // Kalau ubah, kuota tidak boleh lebih kecil dari tiket yang sudah terisi
-  if (id) {
-    const { data } = await supabaseAdmin.from("events").select("terisi").eq("id", id).single();
-    if (!data) return { pesan: "Event tidak ditemukan.", galat: {}, isi: isian };
-    if (kuota < Number(data.terisi)) return { pesan: `Kuota tidak boleh di bawah tiket terisi (${data.terisi}).`, galat: {}, isi: isian };
+  if (id !== "baru") {
+    const { data, error } = await supabaseAdmin
+      .from("events")
+      .select("terisi")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) {
+      console.error("simpanEvent cek event gagal:", error);
+      return { pesan: "Gagal memeriksa event. Coba lagi.", galat: {}, isi: isian };
+    }
+    if (!data) {
+      return { pesan: "Event tidak ditemukan.", galat: {}, isi: isian };
+    }
+    const terisi = Math.max(0, Number(data.terisi) || 0);
+    if (kuota < terisi) {
+      return {
+        pesan: `Kuota tidak boleh di bawah tiket terisi (${terisi}).`,
+        galat: { kuota: `Minimal ${terisi}.` },
+        isi: isian,
+      };
+    }
   }
 
   const baris = {
@@ -66,26 +138,54 @@ export async function simpanEvent(sebelum: HasilEvent, formData: FormData): Prom
     gambar: isian.gambar || null,
   };
 
-  const { error } = id
-    ? await supabaseAdmin.from("events").update(baris).eq("id", id)
-    : await supabaseAdmin.from("events").insert(baris);
+  const hasil =
+    id === "baru"
+      ? await supabaseAdmin
+          .from("events")
+          .insert({ ...baris, terisi: 0 })
+          .select("id")
+      : await supabaseAdmin.from("events").update(baris).eq("id", id).select("id");
 
-  if (error) return { pesan: `Gagal menyimpan: ${error.message}`, galat: {}, isi: isian };
+  if (hasil.error) {
+    console.error("simpanEvent gagal:", hasil.error);
+    return { pesan: "Gagal menyimpan. Coba lagi.", galat: {}, isi: isian };
+  }
+  if (!hasil.data || hasil.data.length === 0) {
+    return { pesan: "Event tidak ditemukan.", galat: {}, isi: isian };
+  }
 
-  segarkan(id ?? undefined);
-  redirect("/admin/info?pesan=" + encodeURIComponent(id === null ? "Event ditambahkan." : "Perubahan disimpan."));
+  segarkan(id === "baru" ? Number(hasil.data[0].id) : id);
+  redirect(
+    "/admin/info?pesan=" +
+      encodeURIComponent(id === "baru" ? "Event ditambahkan." : "Perubahan disimpan.")
+  );
 }
 
 export async function hapusEvent(formData: FormData) {
   await pastikanAdmin();
-  const id = Number(formData.get("id"));
-  if (Number.isNaN(id)) redirect("/admin");
 
-  const { error } = await supabaseAdmin.from("events").delete().eq("id", id);
+  const id = idSah(String(formData.get("id") ?? "").trim());
+  if (id === null || id === "baru") {
+    redirect("/admin/event?galat=" + encodeURIComponent("Event tidak ditemukan."));
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("events")
+    .delete()
+    .eq("id", id)
+    .select("id");
+
   if (error) {
-    // 23503 = masih dipakai tabel lain (foreign key): event ini sudah punya pesanan
-    const pesan = error.code === "23503" ? "Event ini sudah punya pesanan, jadi tidak bisa dihapus." : `Gagal menghapus: ${error.message}`;
-    redirect("/admin?galat=" + encodeURIComponent(pesan));
+    console.error("hapusEvent gagal:", error);
+    const pesan =
+      error.code === "23503"
+        ? "Event ini sudah punya pesanan, jadi tidak bisa dihapus."
+        : "Gagal menghapus. Coba lagi.";
+    redirect("/admin/event?galat=" + encodeURIComponent(pesan));
+  }
+
+  if (!data || data.length === 0) {
+    redirect("/admin/event?galat=" + encodeURIComponent("Event tidak ditemukan."));
   }
 
   segarkan(id);

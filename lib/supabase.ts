@@ -1,22 +1,30 @@
-// lib/supabase.ts - FIX FINAL: Gak meledak kalau env belum keisi pas build
-// SEBELUM (yang bikin Deploy gagal):
-// export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!);
-// SESUDAH: Baca 2 nama (baru + lama) + kasih placeholder biar build gak meledak
-import { createClient } from "@supabase/supabase-js";
+// lib/supabase.ts
+// Client PUBLIK. Hanya boleh pakai publishable/anon key.
+// Secret key tempatnya di lib/supabase-server.ts, jangan pernah di sini.
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-const supabaseUrl =
-  process.env.SUPABASE_URL ||
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  "https://placeholder.supabase.co";
-
-const supabaseKey =
-  process.env.SUPABASE_SECRET_KEY ||
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_PUBLISHABLE_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const kunciPublik =
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  "placeholder-key";
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+if (!url || !kunciPublik) {
+  console.error(
+    "Supabase publik belum dikonfigurasi. Cek NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY di .env.local dan di Vercel, lalu redeploy."
+  );
+}
+
+let client: SupabaseClient | null = null;
+
+export function createSupabaseBrowserClient(): SupabaseClient {
+  if (!client) {
+    client = createClient(
+      url || "https://placeholder.supabase.co",
+      kunciPublik || "placeholder-key",
+      { auth: { persistSession: false, autoRefreshToken: false } }
+    );
+  }
+  return client;
+}
+
+export const supabase = createSupabaseBrowserClient();
