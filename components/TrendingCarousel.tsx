@@ -18,7 +18,7 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
   const lebarLangkah = useCallback(() => {
     const el = ref.current;
     const kartu = el?.querySelector<HTMLElement>("[data-kartu]");
-    return kartu ? kartu.offsetWidth + 16 : 340;
+    return kartu ? kartu.offsetWidth + 16 : 304;
   }, []);
 
   const sinkron = useCallback(() => {
@@ -45,8 +45,7 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
     const t = window.setInterval(() => {
       const el = ref.current;
       if (!el || document.hidden) return;
-      const diUjung =
-        el.scrollLeft + el.clientWidth >= el.scrollWidth - 10;
+      const diUjung = el.scrollLeft + el.clientWidth >= el.scrollWidth - 10;
       el.scrollTo({
         left: diUjung ? 0 : el.scrollLeft + lebarLangkah(),
         behavior: "smooth",
@@ -92,16 +91,16 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
     <section className="w-full" aria-labelledby="judul-trending">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <span className="inline-flex items-center gap-2 rounded-full bg-linear-to-r from-amber-400/20 to-pink-500/20 px-4 py-2 text- font-black tracking-[0.18em] text-amber-300 ring-1 ring-amber-400/30 backdrop-blur">
+          <span className="inline-flex items-center gap-2 rounded-full bg-linear-to-r from-amber-400/20 to-pink-500/20 px-4 py-2 text-xs font-black tracking-widest text-amber-300 ring-1 ring-amber-400/30 backdrop-blur">
             <span className="relative flex h-2 w-2" aria-hidden="true">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-400" />
             </span>
-            🔥 TRENDING MINGGU INI
+            🔥 EVENT TERDEKAT
           </span>
           <h2
             id="judul-trending"
-            className="mt-3 text-3xl font-black leading-[1.05] tracking-tight sm:text-4xl"
+            className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl"
           >
             Event Terdekat{" "}
             <span className="bg-linear-to-r from-amber-300 via-orange-400 to-pink-500 bg-clip-text text-transparent">
@@ -120,7 +119,7 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
                 type="button"
                 onClick={() => geser(true)}
                 aria-label="Geser ke event sebelumnya"
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-[#1E103A]/90 text-xl font-black text-white shadow-lg backdrop-blur transition hover:scale-110 hover:border-amber-400/50 hover:text-amber-300"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-violet-950/90 text-xl font-black text-white shadow-lg backdrop-blur transition hover:scale-110 hover:border-amber-400/50 hover:text-amber-300"
               >
                 <span aria-hidden="true">‹</span>
               </button>
@@ -128,7 +127,7 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
                 type="button"
                 onClick={() => geser(false)}
                 aria-label="Geser ke event berikutnya"
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-linear-to-r from-amber-400 via-orange-500 to-pink-500 text-xl font-black text-white shadow-[0_10px_25px_-8px_rgba(249,115,22,0.7)] transition hover:scale-110"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-linear-to-r from-amber-400 via-orange-500 to-pink-500 text-xl font-black text-white shadow-lg transition hover:scale-110"
               >
                 <span aria-hidden="true">›</span>
               </button>
@@ -152,13 +151,13 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
         onBlur={() => setBerhenti(false)}
         onTouchStart={sentuhMulai}
         onTouchEnd={sentuhSelesai}
-        className="-mx-4 mt-6 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:px-0"
+        className="mt-6 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-2"
       >
         {daftar.map((e) => (
           <div
             key={e.id}
             data-kartu
-            className="w- max-w-80 shrink-0 snap-start sm:w-80"
+            className="w-72 shrink-0 snap-start sm:w-80"
           >
             <KartuEvent event={e} />
           </div>
@@ -166,7 +165,7 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
       </div>
 
       {bisaGeser && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-1">
           {daftar.map((e, i) => (
             <button
               key={e.id}
@@ -178,11 +177,11 @@ export default function TrendingCarousel({ events }: { events: Event[] }) {
             >
               <span
                 aria-hidden="true"
-                className={`h-2 rounded-full transition-all duration-300 ${
+                className={
                   i === indexAktif
-                    ? "w-8 bg-linear-to-r from-amber-400 to-pink-500 shadow-lg"
-                    : "w-2 bg-white/25 hover:bg-white/45"
-                }`}
+                    ? "h-2 w-8 rounded-full bg-linear-to-r from-amber-400 to-pink-500 shadow-lg transition-all duration-300"
+                    : "h-2 w-2 rounded-full bg-white/25 transition-all duration-300 hover:bg-white/45"
+                }
               />
             </button>
           ))}
