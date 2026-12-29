@@ -2,10 +2,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import FormEvent from "@/components/FormEvent";
+import { pastikanAdmin } from "@/lib/sesi";
 
 export const metadata: Metadata = { title: "Tambah Event" };
+export const dynamic = "force-dynamic";
 
-export default function TambahEvent() {
+export default async function TambahEvent() {
+  await pastikanAdmin();
+
   return (
     <div className="mx-auto w-full max-w-2xl">
       <Link

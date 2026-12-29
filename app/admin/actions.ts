@@ -10,7 +10,15 @@ export type HasilEvent = {
   pesan: string;
   galat: Partial<
     Record<
-      "judul" | "kategori" | "tanggal" | "lokasi" | "harga" | "kuota" | "terisi" | "gambar",
+      | "judul"
+      | "kategori"
+      | "tanggal"
+      | "lokasi"
+      | "harga"
+      | "kuota"
+      | "terisi"
+      | "gambar"
+      | "deskripsi",
       string
     >
   >;
@@ -65,6 +73,7 @@ export async function simpanEvent(
     harga: String(formData.get("harga") ?? "").trim(),
     kuota: String(formData.get("kuota") ?? "").trim(),
     gambar: String(formData.get("gambar") ?? "").trim(),
+    deskripsi: String(formData.get("deskripsi") ?? "").trim(),
   };
 
   const galat: HasilEvent["galat"] = {};
@@ -83,6 +92,9 @@ export async function simpanEvent(
   }
   if (isian.gambar.length > 1000 || !gambarSah(isian.gambar)) {
     galat.gambar = "Alamat gambar harus diawali http:// atau https://";
+  }
+  if (isian.deskripsi.length > 1000) {
+    galat.deskripsi = "Deskripsi maksimal 1000 huruf.";
   }
 
   const harga = /^\d+$/.test(isian.harga) ? Number(isian.harga) : NaN;
@@ -136,6 +148,7 @@ export async function simpanEvent(
     harga,
     kuota,
     gambar: isian.gambar || null,
+    deskripsi: isian.deskripsi || null,
   };
 
   const hasil =
@@ -156,7 +169,7 @@ export async function simpanEvent(
 
   segarkan(id === "baru" ? Number(hasil.data[0].id) : id);
   redirect(
-    "/admin/info?pesan=" +
+    "/admin/event?pesan=" +
       encodeURIComponent(id === "baru" ? "Event ditambahkan." : "Perubahan disimpan.")
   );
 }
@@ -189,5 +202,5 @@ export async function hapusEvent(formData: FormData) {
   }
 
   segarkan(id);
-  redirect("/admin/info?pesan=" + encodeURIComponent("Event dihapus."));
+  redirect("/admin/event?pesan=" + encodeURIComponent("Event dihapus."));
 }

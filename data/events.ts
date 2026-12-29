@@ -29,6 +29,27 @@ export function rupiah(n: number): string {
   return "Rp " + nilai.toLocaleString("id-ID");
 }
 
+export function tanggalID(iso: string): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+export function tanggalSingkat(iso: string): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+  });
+}
+
 export function sisaTiket(event: Pick<Event, "kuota" | "terisi">): number {
   const kuota = Math.max(0, Number(event.kuota) || 0);
   const terisi = Math.max(0, Number(event.terisi) || 0);
